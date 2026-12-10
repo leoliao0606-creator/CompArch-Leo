@@ -208,6 +208,34 @@ module cpu (
         .br_taken (ex_br_taken)
     );
 
+    logic        ex_redirect;
+    logic [31:0] ex_target_pc;
+
+    always_comb begin
+        ex_redirect  = 1'b0;
+        ex_target_pc = 32'd0;
+
+        if (ex_valid) begin
+            case (ex_pc_sel)
+                rv32i_pkg::PC_BRANCH: begin
+                    ex_redirect  = ex_br_taken;
+                    ex_target_pc = ex_pc + ex_imm_ext;
+                end
+                rv32i_pkg::PC_JAL: begin
+                    ex_redirect  = 1'b1;
+                    ex_target_pc = ex_pc + ex_imm_ext;
+                end
+                rv32i_pkg::PC_JALR: begin
+                    ex_redirect  = 1'b1;
+                    ex_target_pc = ex_alu_y & 32'hFFFFFFFE;
+                end
+                default: begin
+                    ex_redirect  = 1'b0;
+                end
+            endcase
+        end
+    end
+
     // =========================================================================
     // 5. MEM Stage (Data Memory Access)
     // =========================================================================
@@ -298,7 +326,16 @@ module cpu (
             if (wb_valid && wb_illegal_op) begin
                 halted <= 1'b1;
             end else begin
-                if (load_use_stall) begin
+                if (ex_redirect) begin
+                    pc            <= ex_target_pc;
+                    id_valid      <= 1'b0;
+                    id_hold_valid <= 1'b0;
+
+                    ex_valid      <= 1'b0;
+                    ex_rf_we      <= 1'b0;
+                    ex_mem_we     <= 1'b0;
+                    ex_illegal_op <= 1'b0;
+                end else if (load_use_stall) begin
                     id_hold_valid <= 1'b1;
                     id_hold_inst  <= id_inst;
                     ex_valid      <= 1'b0;
