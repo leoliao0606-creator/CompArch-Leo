@@ -44,6 +44,9 @@ module cpu_tb;
 
         $display("halted=%0d PC=%h WB_PC=%h",
                  dut.u_cpu.halted, dut.u_cpu.pc, dut.u_cpu.wb_pc);
+        $display("cycles=%0d insts=%0d stalls=%0d flushes=%0d",
+             dut.u_cpu.cycle_count, dut.u_cpu.inst_count,
+             dut.u_cpu.stall_count, dut.u_cpu.flush_count);
 
         if (has_expect) begin
             for (int i = 0; i < 32; i++) begin

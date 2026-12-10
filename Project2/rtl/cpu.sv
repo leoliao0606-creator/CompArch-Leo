@@ -18,6 +18,12 @@ module cpu (
     logic [31:0] pc     = 32'h00001000;
     logic        halted = 1'b0;
 
+    // Performance counters
+    logic [31:0] cycle_count = 32'd0;
+    logic [31:0] inst_count  = 32'd0;
+    logic [31:0] stall_count = 32'd0;
+    logic [31:0] flush_count = 32'd0;
+
     // IF/ID pipeline registers (instruction itself comes from sync imem_data_out)
     logic        id_valid       = 1'b0;
     logic [31:0] id_pc          = 32'd0;
@@ -275,6 +281,11 @@ module cpu (
             pc     <= 32'h00001000;
             halted <= 1'b0;
 
+            cycle_count   <= 32'd0;
+            inst_count    <= 32'd0;
+            stall_count   <= 32'd0;
+            flush_count   <= 32'd0;
+
             id_valid      <= 1'b0;
             id_pc         <= 32'd0;
             id_pc4        <= 32'd0;
@@ -395,6 +406,14 @@ module cpu (
                 wb_rf_we      <= mem_rf_we;
                 wb_wb_sel     <= mem_wb_sel;
                 wb_illegal_op <= mem_illegal_op;
+
+                cycle_count   <= cycle_count + 32'd1;
+                if (wb_valid && !wb_illegal_op)
+                    inst_count <= inst_count + 32'd1;
+                if (ex_redirect)
+                    flush_count <= flush_count + 32'd1;
+                else if (load_use_stall)
+                    stall_count <= stall_count + 32'd1;
             end
         end
     end

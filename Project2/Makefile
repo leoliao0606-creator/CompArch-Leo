@@ -6,7 +6,7 @@ EXPECT  ?=
 CC_RV32      = clang --target=riscv32 -march=rv32i -mno-relax
 OBJCOPY_RV32 = /usr/lib/llvm-19/bin/llvm-objcopy
 
-TESTS = test_alu_r test_alu_i test_upper test_branch test_jump test_load_store
+TESTS = test_alu_r test_alu_i test_upper test_branch test_jump test_load_store test_cpp_bench test_fib
 
 RTL_SRCS = \
 	rtl/rv32i_pkg.sv \
