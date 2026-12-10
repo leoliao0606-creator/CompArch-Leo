@@ -10,176 +10,355 @@ module cpu (
     input  logic [31:0] dmem_data_out
 );
 
-    // Architectural and internal registers (posedge clk only)
-    rv32i_pkg::state_t state      = rv32i_pkg::ST_FETCH;
-    rv32i_pkg::state_t next_state;
+    // =========================================================================
+    // 1. Pipeline & Architectural Registers (updated on posedge clk)
+    // =========================================================================
 
-    logic [31:0] PC     = 32'h00001000;
-    logic [31:0] IR     = 32'd0;
-    logic [31:0] ALUOut = 32'd0;
+    // IF stage
+    logic [31:0] pc     = 32'h00001000;
+    logic        halted = 1'b0;
 
-    // Instruction fields
-    logic [6:0] opcode;
-    logic [4:0] rd;
-    logic [2:0] funct3_ir;
-    logic [4:0] rs1;
-    logic [4:0] rs2;
-    logic       funct7_5;
+    // IF/ID pipeline registers (instruction itself comes from sync imem_data_out)
+    logic        id_valid       = 1'b0;
+    logic [31:0] id_pc          = 32'd0;
+    logic [31:0] id_pc4         = 32'd0;
+    logic        id_hold_valid  = 1'b0;
+    logic [31:0] id_hold_inst   = 32'd0;
 
-    assign opcode    = IR[6:0];
-    assign rd        = IR[11:7];
-    assign funct3_ir = IR[14:12];
-    assign rs1       = IR[19:15];
-    assign rs2       = IR[24:20];
-    assign funct7_5  = IR[30];
 
-    // Control signals
-    rv32i_pkg::alu_src_a_t alu_src_a;
-    rv32i_pkg::alu_src_b_t alu_src_b;
-    logic [3:0]            alu_op;
-    logic                  rf_we;
-    rv32i_pkg::wb_sel_t    wb_sel;
-    logic                  mem_we;
-    rv32i_pkg::pc_sel_t    pc_sel;
-    logic [2:0]            imm_src;
-    logic                  illegal_op;
 
-    // Datapath wires
-    logic [31:0] rs1_val;
-    logic [31:0] rs2_val;
-    logic [31:0] imm_ext;
-    logic [31:0] alu_a;
-    logic [31:0] alu_b;
-    logic [31:0] alu_y;
-    logic        br_taken;
-    logic [31:0] wb_data;
+    // ID/EX pipeline registers
+    logic                  ex_valid      = 1'b0;
+    logic [31:0]           ex_pc         = 32'd0;
+    logic [31:0]           ex_pc4        = 32'd0;
+    logic [4:0]            ex_rs1        = 5'd0;
+    logic [4:0]            ex_rs2        = 5'd0;
+    logic [31:0]           ex_rs1_val    = 32'd0;
+    logic [31:0]           ex_rs2_val    = 32'd0;
+    logic [31:0]           ex_imm_ext    = 32'd0;
+    logic [4:0]            ex_rd         = 5'd0;
+    logic [2:0]            ex_funct3     = 3'd0;
+    rv32i_pkg::alu_src_a_t ex_alu_src_a  = rv32i_pkg::ALU_A_RS1;
+    rv32i_pkg::alu_src_b_t ex_alu_src_b  = rv32i_pkg::ALU_B_RS2;
+    logic [3:0]            ex_alu_op     = rv32i_pkg::ALU_ADD;
+    logic                  ex_rf_we      = 1'b0;
+    rv32i_pkg::wb_sel_t    ex_wb_sel     = rv32i_pkg::WB_ALU;
+    logic                  ex_mem_we     = 1'b0;
+    rv32i_pkg::pc_sel_t    ex_pc_sel     = rv32i_pkg::PC_PC4;
+    logic                  ex_illegal_op = 1'b0;
+
+    // EX/MEM pipeline registers
+    logic               mem_valid      = 1'b0;
+    logic [31:0]        mem_pc         = 32'd0;
+    logic [31:0]        mem_pc4        = 32'd0;
+    logic [31:0]        mem_alu_y      = 32'd0;
+    logic [31:0]        mem_rs2_val    = 32'd0;
+    logic [31:0]        mem_imm_ext    = 32'd0;
+    logic [4:0]         mem_rd         = 5'd0;
+    logic [2:0]         mem_funct3     = 3'd0;
+    logic               mem_rf_we      = 1'b0;
+    rv32i_pkg::wb_sel_t mem_wb_sel     = rv32i_pkg::WB_ALU;
+    logic               mem_mem_we     = 1'b0;
+    logic               mem_illegal_op = 1'b0;
+
+    // MEM/WB pipeline registers (loaded memory word comes from sync dmem_data_out)
+    logic               wb_valid      = 1'b0;
+    logic [31:0]        wb_pc         = 32'd0;
+    logic [31:0]        wb_pc4        = 32'd0;
+    logic [31:0]        wb_alu_y      = 32'd0;
+    logic [31:0]        wb_imm_ext    = 32'd0;
+    logic [4:0]         wb_rd         = 5'd0;
+    logic               wb_rf_we      = 1'b0;
+    rv32i_pkg::wb_sel_t wb_wb_sel     = rv32i_pkg::WB_ALU;
+    logic               wb_illegal_op = 1'b0;
+
+    // =========================================================================
+    // 2. IF Stage (Instruction Fetch)
+    // =========================================================================
     logic [31:0] pc_plus4;
-    logic [31:0] next_pc;
+
+    assign pc_plus4     = pc + 32'd4;
+    assign imem_address = pc;
+
+    // =========================================================================
+    // 3. ID Stage (Instruction Decode & Register Read)
+    // =========================================================================
+    logic [6:0] id_opcode;
+    logic [4:0] id_rd;
+    logic [2:0] id_funct3;
+    logic [4:0] id_rs1;
+    logic [4:0] id_rs2;
+    logic       id_funct7_5;
+
+    rv32i_pkg::alu_src_a_t id_alu_src_a;
+    rv32i_pkg::alu_src_b_t id_alu_src_b;
+    logic [3:0]            id_alu_op;
+    logic                  id_rf_we;
+    rv32i_pkg::wb_sel_t    id_wb_sel;
+    logic                  id_mem_we;
+    rv32i_pkg::pc_sel_t    id_pc_sel;
+    logic [2:0]            id_imm_src;
+    logic                  id_illegal_op;
+
+    logic [31:0] id_rs1_val;
+    logic [31:0] id_rs2_val;
+    logic [31:0] id_imm_ext;
+
+    // Declared here so u_rf write port can reference WB-stage signals
+    logic [31:0] wb_data;
     logic        rf_wen;
 
-    // Submodule instantiations
+    logic [31:0] id_inst;
+    logic        id_uses_rs1;
+    logic        id_uses_rs2;
+    logic        load_use_stall;
+
+    assign id_inst         = id_hold_valid ? id_hold_inst : imem_data_out;
+    assign id_opcode       = id_inst[6:0];
+    assign id_rd           = id_inst[11:7];
+    assign id_funct3       = id_inst[14:12];
+    assign id_rs1          = id_inst[19:15];
+    assign id_rs2          = id_inst[24:20];
+    assign id_funct7_5     = id_inst[30];
+    assign id_uses_rs1     = (id_opcode != rv32i_pkg::OP_LUI)   &&
+                             (id_opcode != rv32i_pkg::OP_AUIPC) &&
+                             (id_opcode != rv32i_pkg::OP_JAL)   &&
+                             (id_opcode != rv32i_pkg::OP_FENCE);
+    assign id_uses_rs2     = (id_opcode == rv32i_pkg::OP_R_TYPE) ||
+                             (id_opcode == rv32i_pkg::OP_STORE)  ||
+                             (id_opcode == rv32i_pkg::OP_BRANCH);
+    assign load_use_stall  = id_valid && ex_valid &&
+                             (ex_wb_sel == rv32i_pkg::WB_MEM) && (ex_rd != 5'd0) &&
+                             ((id_uses_rs1 && (ex_rd == id_rs1)) ||
+                              (id_uses_rs2 && (ex_rd == id_rs2)));
+
     control u_ctrl (
-        .opcode     (opcode),
-        .funct3     (funct3_ir),
-        .funct7_5   (funct7_5),
-        .alu_src_a  (alu_src_a),
-        .alu_src_b  (alu_src_b),
-        .alu_op     (alu_op),
-        .rf_we      (rf_we),
-        .wb_sel     (wb_sel),
-        .mem_we     (mem_we),
-        .pc_sel     (pc_sel),
-        .imm_src    (imm_src),
-        .illegal_op (illegal_op)
+        .opcode     (id_opcode),
+        .funct3     (id_funct3),
+        .funct7_5   (id_funct7_5),
+        .alu_src_a  (id_alu_src_a),
+        .alu_src_b  (id_alu_src_b),
+        .alu_op     (id_alu_op),
+        .rf_we      (id_rf_we),
+        .wb_sel     (id_wb_sel),
+        .mem_we     (id_mem_we),
+        .pc_sel     (id_pc_sel),
+        .imm_src    (id_imm_src),
+        .illegal_op (id_illegal_op)
     );
 
     regfile u_rf (
         .clk (clk),
         .we  (rf_wen),
-        .rs1 (rs1),
-        .rs2 (rs2),
-        .rd  (rd),
+        .rs1 (id_rs1),
+        .rs2 (id_rs2),
+        .rd  (wb_rd),
         .wd  (wb_data),
-        .rd1 (rs1_val),
-        .rd2 (rs2_val)
+        .rd1 (id_rs1_val),
+        .rd2 (id_rs2_val)
     );
 
     imm_gen u_imm (
-        .inst    (IR),
-        .imm_src (imm_src),
-        .imm_ext (imm_ext)
+        .inst    (id_inst),
+        .imm_src (id_imm_src),
+        .imm_ext (id_imm_ext)
     );
 
+    // =========================================================================
+    // 4. EX Stage (Execute)
+    // =========================================================================
+    logic [31:0] ex_alu_a;
+    logic [31:0] ex_alu_b;
+    logic [31:0] ex_alu_y;
+    logic        ex_br_taken;
+    logic [31:0] ex_fwd_rs1;
+    logic [31:0] ex_fwd_rs2;
+    logic [31:0] mem_fwd_data;
+
+    always_comb begin
+        if (mem_valid && mem_rf_we && (mem_rd != 5'd0) && (mem_rd == ex_rs1))
+            ex_fwd_rs1 = mem_fwd_data;
+        else if (wb_valid && wb_rf_we && (wb_rd != 5'd0) && (wb_rd == ex_rs1))
+            ex_fwd_rs1 = wb_data;
+        else
+            ex_fwd_rs1 = ex_rs1_val;
+
+        if (mem_valid && mem_rf_we && (mem_rd != 5'd0) && (mem_rd == ex_rs2))
+            ex_fwd_rs2 = mem_fwd_data;
+        else if (wb_valid && wb_rf_we && (wb_rd != 5'd0) && (wb_rd == ex_rs2))
+            ex_fwd_rs2 = wb_data;
+        else
+            ex_fwd_rs2 = ex_rs2_val;
+    end
+
+    assign ex_alu_a = (ex_alu_src_a == rv32i_pkg::ALU_A_PC)  ? ex_pc      : ex_fwd_rs1;
+    assign ex_alu_b = (ex_alu_src_b == rv32i_pkg::ALU_B_IMM) ? ex_imm_ext : ex_fwd_rs2;
+
     alu u_alu (
-        .a  (alu_a),
-        .b  (alu_b),
-        .op (alu_op),
-        .y  (alu_y)
+        .a  (ex_alu_a),
+        .b  (ex_alu_b),
+        .op (ex_alu_op),
+        .y  (ex_alu_y)
     );
 
     branch_cmp u_cmp (
-        .a        (rs1_val),
-        .b        (rs2_val),
-        .br_type  (funct3_ir),
-        .br_taken (br_taken)
+        .a        (ex_fwd_rs1),
+        .b        (ex_fwd_rs2),
+        .br_type  (ex_funct3),
+        .br_taken (ex_br_taken)
     );
 
-    // ALU input multiplexers
-    assign alu_a = (alu_src_a == rv32i_pkg::ALU_A_PC)  ? PC      : rs1_val;
-    assign alu_b = (alu_src_b == rv32i_pkg::ALU_B_IMM) ? imm_ext : rs2_val;
+    // =========================================================================
+    // 5. MEM Stage (Data Memory Access)
+    // =========================================================================
+    assign dmem_address = mem_alu_y;
+    assign dmem_data_in = mem_rs2_val;
+    assign funct3       = mem_funct3;
+    assign dmem_wren    = !startup_reset && !halted && mem_valid && mem_mem_we;
 
-    // Writeback multiplexer
     always_comb begin
-        case (wb_sel)
-            rv32i_pkg::WB_ALU: wb_data = ALUOut;
+        case (mem_wb_sel)
+            rv32i_pkg::WB_IMM: mem_fwd_data = mem_imm_ext;
+            rv32i_pkg::WB_PC4: mem_fwd_data = mem_pc4;
+            default:           mem_fwd_data = mem_alu_y;
+        endcase
+    end
+
+    // =========================================================================
+    // 6. WB Stage (Write Back)
+    // =========================================================================
+    always_comb begin
+        case (wb_wb_sel)
+            rv32i_pkg::WB_ALU: wb_data = wb_alu_y;
             rv32i_pkg::WB_MEM: wb_data = dmem_data_out;
-            rv32i_pkg::WB_PC4: wb_data = pc_plus4;
-            rv32i_pkg::WB_IMM: wb_data = imm_ext;
-            default:           wb_data = ALUOut;
+            rv32i_pkg::WB_PC4: wb_data = wb_pc4;
+            rv32i_pkg::WB_IMM: wb_data = wb_imm_ext;
+            default:           wb_data = wb_alu_y;
         endcase
     end
 
-    // Next PC logic
-    assign pc_plus4 = PC + 32'd4;
-    always_comb begin
-        case (pc_sel)
-            rv32i_pkg::PC_PC4:    next_pc = pc_plus4;
-            rv32i_pkg::PC_BRANCH: next_pc = br_taken ? (PC + imm_ext) : pc_plus4;
-            rv32i_pkg::PC_JAL:    next_pc = PC + imm_ext;
-            rv32i_pkg::PC_JALR:   next_pc = ALUOut & 32'hFFFFFFFE;
-            default:              next_pc = pc_plus4;
-        endcase
-    end
+    assign rf_wen = !startup_reset && !halted && wb_valid && wb_rf_we;
 
-    // Memory access signals
-    assign imem_address = PC;
-    assign dmem_address = ALUOut;
-    assign dmem_data_in = rs2_val;
-    assign funct3       = funct3_ir;
-    assign dmem_wren    = !startup_reset && (state == rv32i_pkg::ST_MEM) && mem_we;
-
-    // Register file write enable gated by WB state
-    assign rf_wen = !startup_reset && (state == rv32i_pkg::ST_WB) && rf_we;
-
-    // Next-state logic (5-stage multicycle + HALT)
-    always_comb begin
-        case (state)
-            rv32i_pkg::ST_FETCH:   next_state = rv32i_pkg::ST_DECODE;
-            rv32i_pkg::ST_DECODE:  next_state = rv32i_pkg::ST_EXECUTE;
-            rv32i_pkg::ST_EXECUTE: begin
-                if (illegal_op) next_state = rv32i_pkg::ST_HALT;
-                else            next_state = rv32i_pkg::ST_MEM;
-            end
-            rv32i_pkg::ST_MEM:     next_state = rv32i_pkg::ST_WB;
-            rv32i_pkg::ST_WB:      next_state = rv32i_pkg::ST_FETCH;
-            rv32i_pkg::ST_HALT:    next_state = rv32i_pkg::ST_HALT;
-            default:               next_state = rv32i_pkg::ST_HALT;
-        endcase
-    end
-
-    // Sequential state and datapath registers
+    // =========================================================================
+    // 7. Sequential Pipeline Register Updates
+    // =========================================================================
     always_ff @(posedge clk) begin
         if (startup_reset) begin
-            state  <= rv32i_pkg::ST_FETCH;
-            PC     <= 32'h00001000;
-            IR     <= 32'd0;
-            ALUOut <= 32'd0;
-        end else begin
-            state <= next_state;
+            pc     <= 32'h00001000;
+            halted <= 1'b0;
 
-            case (state)
-                rv32i_pkg::ST_DECODE: begin
-                    IR <= imem_data_out;
+            id_valid      <= 1'b0;
+            id_pc         <= 32'd0;
+            id_pc4        <= 32'd0;
+            id_hold_valid <= 1'b0;
+            id_hold_inst  <= 32'd0;
+
+            ex_valid      <= 1'b0;
+            ex_pc         <= 32'd0;
+            ex_pc4        <= 32'd0;
+            ex_rs1        <= 5'd0;
+            ex_rs2        <= 5'd0;
+            ex_rs1_val    <= 32'd0;
+            ex_rs2_val    <= 32'd0;
+            ex_imm_ext    <= 32'd0;
+            ex_rd         <= 5'd0;
+            ex_funct3     <= 3'd0;
+            ex_alu_src_a  <= rv32i_pkg::ALU_A_RS1;
+            ex_alu_src_b  <= rv32i_pkg::ALU_B_RS2;
+            ex_alu_op     <= rv32i_pkg::ALU_ADD;
+            ex_rf_we      <= 1'b0;
+            ex_wb_sel     <= rv32i_pkg::WB_ALU;
+            ex_mem_we     <= 1'b0;
+            ex_pc_sel     <= rv32i_pkg::PC_PC4;
+            ex_illegal_op <= 1'b0;
+
+            mem_valid      <= 1'b0;
+            mem_pc         <= 32'd0;
+            mem_pc4        <= 32'd0;
+            mem_alu_y      <= 32'd0;
+            mem_rs2_val    <= 32'd0;
+            mem_imm_ext    <= 32'd0;
+            mem_rd         <= 5'd0;
+            mem_funct3     <= 3'd0;
+            mem_rf_we      <= 1'b0;
+            mem_wb_sel     <= rv32i_pkg::WB_ALU;
+            mem_mem_we     <= 1'b0;
+            mem_illegal_op <= 1'b0;
+
+            wb_valid      <= 1'b0;
+            wb_pc         <= 32'd0;
+            wb_pc4        <= 32'd0;
+            wb_alu_y      <= 32'd0;
+            wb_imm_ext    <= 32'd0;
+            wb_rd         <= 5'd0;
+            wb_rf_we      <= 1'b0;
+            wb_wb_sel     <= rv32i_pkg::WB_ALU;
+            wb_illegal_op <= 1'b0;
+        end else if (!halted) begin
+            if (wb_valid && wb_illegal_op) begin
+                halted <= 1'b1;
+            end else begin
+                if (load_use_stall) begin
+                    id_hold_valid <= 1'b1;
+                    id_hold_inst  <= id_inst;
+                    ex_valid      <= 1'b0;
+                    ex_rf_we      <= 1'b0;
+                    ex_mem_we     <= 1'b0;
+                    ex_illegal_op <= 1'b0;
+                end else begin
+                    // IF -> ID
+                    pc            <= pc_plus4;
+                    id_valid      <= 1'b1;
+                    id_pc         <= pc;
+                    id_pc4        <= pc_plus4;
+                    id_hold_valid <= 1'b0;
+
+                    // ID -> EX
+                    ex_valid      <= id_valid;
+                    ex_pc         <= id_pc;
+                    ex_pc4        <= id_pc4;
+                    ex_rs1        <= id_rs1;
+                    ex_rs2        <= id_rs2;
+                    ex_rs1_val    <= id_rs1_val;
+                    ex_rs2_val    <= id_rs2_val;
+                    ex_imm_ext    <= id_imm_ext;
+                    ex_rd         <= id_rd;
+                    ex_funct3     <= id_funct3;
+                    ex_alu_src_a  <= id_alu_src_a;
+                    ex_alu_src_b  <= id_alu_src_b;
+                    ex_alu_op     <= id_alu_op;
+                    ex_rf_we      <= id_valid && id_rf_we;
+                    ex_wb_sel     <= id_wb_sel;
+                    ex_mem_we     <= id_valid && id_mem_we;
+                    ex_pc_sel     <= id_pc_sel;
+                    ex_illegal_op <= id_valid && id_illegal_op;
                 end
-                rv32i_pkg::ST_EXECUTE: begin
-                    ALUOut <= alu_y;
-                end
-                rv32i_pkg::ST_WB: begin
-                    PC <= next_pc;
-                end
-                default: begin
-                end
-            endcase
+
+                // EX -> MEM
+                mem_valid      <= ex_valid;
+                mem_pc         <= ex_pc;
+                mem_pc4        <= ex_pc4;
+                mem_alu_y      <= ex_alu_y;
+                mem_rs2_val    <= ex_fwd_rs2;
+                mem_imm_ext    <= ex_imm_ext;
+                mem_rd         <= ex_rd;
+                mem_funct3     <= ex_funct3;
+                mem_rf_we      <= ex_rf_we;
+                mem_wb_sel     <= ex_wb_sel;
+                mem_mem_we     <= ex_mem_we;
+                mem_illegal_op <= ex_illegal_op;
+
+                // MEM -> WB
+                wb_valid      <= mem_valid;
+                wb_pc         <= mem_pc;
+                wb_pc4        <= mem_pc4;
+                wb_alu_y      <= mem_alu_y;
+                wb_imm_ext    <= mem_imm_ext;
+                wb_rd         <= mem_rd;
+                wb_rf_we      <= mem_rf_we;
+                wb_wb_sel     <= mem_wb_sel;
+                wb_illegal_op <= mem_illegal_op;
+            end
         end
     end
 

@@ -87,6 +87,7 @@ module memory #(
     logic is_millis;
     logic is_micros;
     logic is_dmem;
+    logic is_dmem_q = 1'b0;
 
     logic [31:0] dmem_data_value = 32'd0;
     logic [31:0] dmem_dout;
@@ -215,6 +216,7 @@ module memory #(
         dmem_word <= funct3[1];
         dmem_halfword <= funct3[0];
         dmem_unsigned <= funct3[2];
+        is_dmem_q <= is_dmem;
     end
 
     always_ff @(posedge clk) begin
@@ -232,7 +234,7 @@ module memory #(
         end
     end
 
-    assign dmem_dout = is_dmem ? { dmem_data_out3, dmem_data_out2, dmem_data_out1, dmem_data_out0 } : dmem_data_value;
+    assign dmem_dout = is_dmem_q ? { dmem_data_out3, dmem_data_out2, dmem_data_out1, dmem_data_out0 } : dmem_data_value;
 
     assign dmem_dout10 = dmem_dout[15:0];
     assign dmem_dout32 = dmem_dout[31:16];

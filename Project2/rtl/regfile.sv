@@ -18,8 +18,10 @@ module regfile (
         end
     end
 
-    assign rd1 = (rs1 == 5'd0) ? 32'd0 : regs[rs1]; // The 0th register is always 0
-    assign rd2 = (rs2 == 5'd0) ? 32'd0 : regs[rs2]; 
+    assign rd1 = (rs1 == 5'd0)       ? 32'd0 : 
+                 (we && (rd == rs1)) ? wd    : regs[rs1];
+    assign rd2 = (rs2 == 5'd0)       ? 32'd0 : 
+                 (we && (rd == rs2)) ? wd    : regs[rs2]; 
 
     always_ff @(posedge clk) begin
         if (we && (rd != 5'd0)) begin

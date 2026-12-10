@@ -39,11 +39,11 @@ module cpu_tb;
         $dumpfile("cpu_tb.vcd");
         $dumpvars(0, cpu_tb);
 
-        wait (dut.u_cpu.state == rv32i_pkg::ST_HALT);
+        wait (dut.u_cpu.halted == 1'b1);
         #8;
 
-        $display("state=%0d PC=%h IR=%h",
-                 dut.u_cpu.state, dut.u_cpu.PC, dut.u_cpu.IR);
+        $display("halted=%0d PC=%h WB_PC=%h",
+                 dut.u_cpu.halted, dut.u_cpu.pc, dut.u_cpu.wb_pc);
 
         if (has_expect) begin
             for (int i = 0; i < 32; i++) begin
@@ -70,8 +70,8 @@ module cpu_tb;
 
     initial begin
         #100000;
-        $display("TIMEOUT: state=%0d PC=%h IR=%h",
-                 dut.u_cpu.state, dut.u_cpu.PC, dut.u_cpu.IR);
+        $display("TIMEOUT: halted=%0d PC=%h WB_PC=%h",
+                 dut.u_cpu.halted, dut.u_cpu.pc, dut.u_cpu.wb_pc);
         $finish;
     end
 
